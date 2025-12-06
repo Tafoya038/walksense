@@ -1,0 +1,649 @@
+pantalla del mapa
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    tools:context=".MainActivity">
+
+   
+    <fragment
+        android:id="@+id/mapFragment"
+        android:name="com.google.android.gms.maps.SupportMapFragment"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"/>
+
+
+    <LinearLayout
+        android:id="@+id/fabColumn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="20dp"
+        android:gravity="center">
+
+      
+        <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+            android:id="@+id/btnBuscar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Buscar destino"
+            android:textColor="@android:color/white"
+            app:backgroundTint="@android:color/holo_blue_light" />
+
+     
+        <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+            android:id="@+id/btnSeguridad"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Ruta segura"
+            android:textColor="@android:color/white"
+            app:backgroundTint="#FFD600" />
+
+    
+        <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+            android:id="@+id/btnNavegar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Navegación"
+            android:textColor="@android:color/white"
+            app:backgroundTint="#8CD63F" />
+
+  
+        <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+            android:id="@+id/btnSOS"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="SOS"
+            android:textColor="@android:color/white"
+            app:backgroundTint="@android:color/holo_red_dark" />
+
+    </LinearLayout>
+
+</FrameLayout>
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Permisos -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Walkseense">
+
+        <!-- API Key de Google Maps -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="AIzaSyCK2JRPvPtd7VkNT1zTbglshElCDg3LEfo" />
+
+        <!-- Actividad principal -->
+        <activity
+            android:name="com.example.walkseense.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
+
+
+
+
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.android) apply false
+
+
+
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+}
+
+android {
+    namespace = "com.example.walkseense"
+    compileSdk {
+        version = release(36)
+    }
+
+    defaultConfig {
+        applicationId = "com.example.walkseense"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    kotlinOptions {
+        jvmTarget = "11"
+    }
+}
+
+dependencies {
+    implementation("com.google.android.gms:play-services-location:21.0.1")
+    implementation("com.google.android.gms:play-services-maps:18.2.0")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.material)
+    implementation(libs.androidx.activity)
+    implementation(libs.androidx.constraintlayout)
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
+}
+
+
+
+package com.example.walkseense
+
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.OnMapReadyCallback
+import com.google.android.gms.maps.SupportMapFragment
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MarkerOptions
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import java.util.*
+
+class MainActivity : AppCompatActivity(), OnMapReadyCallback {
+
+    private lateinit var googleMap: GoogleMap
+    private val PERMISSION_ID = 100
+    private val VOICE_REQUEST_CODE = 101
+    private val FILE_REQUEST_CODE = 102
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        // Inicializar mapa
+        val mapFragment = supportFragmentManager.findFragmentById(R.id.mapFragment) as SupportMapFragment
+        mapFragment.getMapAsync(this)
+
+        // Botones
+        val btnBuscar: ExtendedFloatingActionButton = findViewById(R.id.btnBuscar)
+        val btnSeguridad: ExtendedFloatingActionButton = findViewById(R.id.btnSeguridad)
+        val btnNavegar: ExtendedFloatingActionButton = findViewById(R.id.btnNavegar)
+        val btnSOS: ExtendedFloatingActionButton = findViewById(R.id.btnSOS)
+
+        // Acciones de botones
+        btnBuscar.setOnClickListener { mostrarDialogoBusqueda() }
+        btnSeguridad.setOnClickListener {
+            Toast.makeText(this, "Ruta segura activada", Toast.LENGTH_SHORT).show()
+        }
+        btnNavegar.setOnClickListener {
+            buscarArchivo()
+        }
+        btnSOS.setOnClickListener {
+            Toast.makeText(this, "SOS activado", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onMapReady(map: GoogleMap) {
+        googleMap = map
+        googleMap.mapType = GoogleMap.MAP_TYPE_NORMAL
+        googleMap.uiSettings.isZoomControlsEnabled = true
+        solicitarPermisosUbicacion()
+    }
+
+    private fun solicitarPermisosUbicacion() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), PERMISSION_ID)
+        } else {
+            activarUbicacion()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun activarUbicacion() {
+        googleMap.isMyLocationEnabled = true
+        moverACurrentLocation()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun moverACurrentLocation() {
+        val fused = LocationServices.getFusedLocationProviderClient(this)
+        fused.lastLocation.addOnSuccessListener { location ->
+            location?.let {
+                val actual = LatLng(it.latitude, it.longitude)
+                googleMap.animateCamera(CameraUpdateFactory.newLatLngZoom(actual, 17f))
+            }
+        }
+    }
+
+    // Búsqueda destino
+    private fun mostrarDialogoBusqueda() {
+        val opciones = arrayOf("Texto", "Voz")
+        AlertDialog.Builder(this)
+            .setTitle("Buscar destino")
+            .setItems(opciones) { _, index ->
+                when (index) {
+                    0 -> buscarPorTexto()
+                    1 -> buscarPorVoz()
+                }
+            }
+            .show()
+    }
+
+    private fun buscarPorTexto() {
+        val inputDialog = AlertDialog.Builder(this)
+        val editText = android.widget.EditText(this)
+        editText.hint = "Escribe la dirección"
+        inputDialog.setTitle("Buscar destino")
+            .setView(editText)
+            .setPositiveButton("Buscar") { _, _ ->
+                val texto = editText.text.toString()
+                geolocalizar(texto)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun buscarPorVoz() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla tu destino")
+        startActivityForResult(intent, VOICE_REQUEST_CODE)
+    }
+
+    private fun buscarArchivo() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT)
+        intent.type = "*/*"
+        startActivityForResult(intent, FILE_REQUEST_CODE)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == VOICE_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
+            val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            results?.get(0)?.let { geolocalizar(it) }
+        } else if (requestCode == FILE_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
+            data?.data?.let { uri ->
+                mostrarNombreArchivo(uri)
+            }
+        }
+    }
+
+    private fun mostrarNombreArchivo(uri: Uri) {
+        val cursor = contentResolver.query(uri, null, null, null, null)
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val fileName = it.getString(nameIndex)
+                Toast.makeText(this, "Archivo seleccionado: $fileName", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Geolocalizar destino
+    private fun geolocalizar(direccion: String) {
+        if (direccion.isEmpty()) {
+            Toast.makeText(this, "No se ingresó dirección", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val geocoder = android.location.Geocoder(this)
+        try {
+            val lista = geocoder.getFromLocationName(direccion, 1)
+            if (!lista.isNullOrEmpty()) {
+                val local = lista[0]
+                val destino = LatLng(local.latitude, local.longitude)
+                googleMap.addMarker(MarkerOptions().position(destino).title(direccion))
+                googleMap.animateCamera(CameraUpdateFactory.newLatLngZoom(destino, 15f))
+                Toast.makeText(this, "Destino encontrado", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Destino no encontrado", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PERMISSION_ID && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            activarUbicacion()
+        }
+    }
+}
+
+
+
+
+inicio sesión 
+
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F9F9F9">
+
+    <LinearLayout
+        android:padding="24dp"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <!-- Icono azul -->
+        <LinearLayout
+            android:layout_width="80dp"
+            android:layout_height="80dp"
+            android:background="@drawable/circle_blue"
+            android:gravity="center">
+
+            <ImageView
+                android:layout_width="91dp"
+                android:layout_height="80dp"
+                android:src="@drawable/iconowalk" />
+        </LinearLayout>
+
+        <Space android:layout_height="24dp" android:layout_width="wrap_content"/>
+
+        <!-- Títulos -->
+        <TextView
+            android:text="Bienvenido a"
+            android:textSize="22sp"
+            android:textColor="#000000"
+            android:layout_marginTop="8dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
+        <TextView
+            android:text="Walk Sensee"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:textColor="#000000"
+            android:layout_marginTop="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
+        <Space android:layout_height="40dp" android:layout_width="wrap_content"/>
+
+        <!-- Botón Google -->
+
+        <!-- Botón Facebook -->
+        <LinearLayout
+            android:id="@+id/btnGoogle"
+            android:layout_width="match_parent"
+            android:layout_height="55dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/btn_white"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/google" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:text="Continuar con Google"
+                android:textColor="#000000"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnFacebook"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_width="match_parent"
+            android:layout_height="55dp"
+            android:paddingStart="16dp"
+            android:background="@drawable/btn_facebook"
+            android:layout_marginTop="12dp">
+
+            <ImageView
+                android:layout_width="40dp"
+                android:layout_height="32dp"
+                android:src="@drawable/face" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:text="Continuar con Facebook"
+                android:textColor="#000000"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <!-- Botón correo -->
+        <LinearLayout
+            android:id="@+id/btnCorreo"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_width="match_parent"
+            android:layout_height="55dp"
+            android:paddingStart="16dp"
+            android:background="@drawable/btn_white"
+            android:layout_marginTop="12dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/correo2"
+                />
+
+            <TextView
+                android:text="Continuar con correo"
+                android:textSize="16sp"
+                android:textColor="#000000"
+                android:layout_marginStart="16dp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"/>
+        </LinearLayout>
+
+        <Space android:layout_height="40dp" android:layout_width="wrap_content"/>
+
+        <!-- Crear cuenta -->
+        <TextView
+            android:id="@+id/txtCrearCuenta"
+            android:text="Crear una cuenta"
+            android:textSize="15sp"
+            android:textColor="#1A73E8"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="4dp"/>
+
+        <!-- Recuperar contraseña -->
+        <TextView
+            android:id="@+id/txtOlvido"
+            android:text="¿Olvidaste tu contraseña?"
+            android:textSize="15sp"
+            android:textColor="#1A73E8"
+            android:layout_marginTop="8dp"
+            android:padding="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
+
+    </LinearLayout>
+</ScrollView>
+
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:padding="24dp"
+    android:gravity="center_horizontal"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <EditText
+        android:id="@+id/edtEmail"
+        android:hint="Correo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <EditText
+        android:id="@+id/edtPass"
+        android:hint="Contraseña"
+        android:inputType="textPassword"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" />
+
+    <Button
+        android:id="@+id/btnLogin"
+        android:text="Iniciar Sesión"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp" />
+
+</LinearLayout>
+
+package com.example.interfazinicio
+
+
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+
+class RegistroActivity : AppCompatActivity() {
+
+    private lateinit var db: DatabaseHelper
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_registro)
+
+        db = DatabaseHelper(this)
+
+
+        val email = findViewById<EditText>(R.id.edtEmail)
+        val pass = findViewById<EditText>(R.id.edtPass)
+
+
+        val btnRegistrar = findViewById<Button>(R.id.btnRegistrar)
+
+        btnRegistrar.setOnClickListener {
+
+            if (email == null || pass == null) {
+                Toast.makeText(this, "Faltan campos en el XML", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            val correo = email.text.toString().trim()
+            val contraseña = pass.text.toString().trim()
+
+            if (correo.isEmpty() || contraseña.isEmpty()) {
+                Toast.makeText(this, "Llena todos los campos", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            val insertado = db.insertUser(correo, contraseña)
+
+            if (insertado) {
+                Toast.makeText(this, "Cuenta creada correctamente", Toast.LENGTH_SHORT).show()
+                finish()
+            } else {
+                Toast.makeText(this, "Ese correo ya existe", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
+
+
+plugins {
+    id("com.android.application") version "8.1.2" apply false
+    id("org.jetbrains.kotlin.android") version "1.9.0" apply false
+    id("com.google.gms.google-services") version "4.4.1" apply false
+}
+
+
+{
+  "project_info": {
+    "project_number": "990438231834",
+    "project_id": "walk-seense",
+    "storage_bucket": "walk-seense.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:990438231834:android:598166f6f5dbec91bee6a3",
+        "android_client_info": {
+          "package_name": "com.example.interfazinicio"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAy6BRVzty-Xruc5aX0xAiQutS6V5QUlNg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,708 @@
+kt
+
+package com.example.gpsemulator
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.speech.tts.TextToSpeech
+import android.util.Log
+import android.widget.Button
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.*
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.OnMapReadyCallback
+import com.google.android.gms.maps.SupportMapFragment
+import com.google.android.gms.maps.model.*
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.InputStreamReader
+import java.util.*
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class Refugio(val nombre: String, val lat: Double, val lon: Double, val tel: String)
+
+class MainActivity : AppCompatActivity(), OnMapReadyCallback {
+
+    private lateinit var googleMap: GoogleMap
+    private lateinit var fused: FusedLocationProviderClient
+    private lateinit var tts: TextToSpeech
+    private lateinit var vibrator: Vibrator
+    private lateinit var txtCoordinates: TextView
+    private lateinit var btnRutaReal: Button
+    private lateinit var btnReportar: Button
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val client = OkHttpClient()
+    private var carMarker: Marker? = null
+    private var routePolyline: Polyline? = null
+    private var decodedRoute: List<LatLng> = emptyList()
+
+    private val LOCATION_REQ = 1001
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_maps)
+
+        txtCoordinates = findViewById(R.id.txtCoordinates)
+        btnRutaReal = findViewById(R.id.btnRutaReal)
+        btnReportar = findViewById(R.id.btnReportar)
+        vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
+
+        fused = LocationServices.getFusedLocationProviderClient(this)
+
+        // TTS
+        tts = TextToSpeech(this) {
+            if (it == TextToSpeech.SUCCESS) {
+                tts.language = Locale("es", "MX")
+            }
+        }
+
+        val mapFragment = supportFragmentManager.findFragmentById(R.id.mapView) as SupportMapFragment
+        mapFragment.getMapAsync(this)
+
+        btnReportar.setOnClickListener {
+            reportAnimalAtCurrentLocation()
+        }
+
+        btnRutaReal.setOnClickListener {
+            // Si existen refugios, seleccionamos el primero por simplicidad (puedes mostrar lista)
+            val refugios = loadRefugios()
+            if (refugios.isNotEmpty()) {
+                val dest = refugios[0]
+                buildRouteTo(dest.lat, dest.lon)
+            } else {
+                Toast.makeText(this, "No hay refugios cargados", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onMapReady(map: GoogleMap) {
+        googleMap = map
+        googleMap.mapType = GoogleMap.MAP_TYPE_NORMAL
+
+        // Ver permisos y comenzar localización
+        if (checkPermission()) startLocationUpdates()
+        else requestPermissions()
+
+        // Cargar refugios y marcadores
+        val refugios = loadRefugios()
+        refugios.forEach { addRefugioMarker(it) }
+
+        // Listener para clicks en marcadores de refugio -> trazar ruta
+        googleMap.setOnMarkerClickListener { marker ->
+            val tag = marker.tag
+            if (tag is Refugio) {
+                buildRouteTo(tag.lat, tag.lon)
+                true
+            } else false
+        }
+    }
+
+    // ---------- LOCALIZACIÓN EN TIEMPO REAL ----------
+    private fun startLocationUpdates() {
+        if (!checkPermission()) return
+
+        googleMap.isMyLocationEnabled = true
+
+        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L).build()
+        fused.requestLocationUpdates(req, locationCallback, Looper.getMainLooper())
+    }
+
+    private val locationCallback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) {
+            val loc = result.lastLocation ?: return
+            val here = LatLng(loc.latitude, loc.longitude)
+            txtCoordinates.text = "Lat: ${"%.5f".format(here.latitude)}, Lon: ${"%.5f".format(here.longitude)}"
+
+            // mover cámara suavemente
+            googleMap.animateCamera(CameraUpdateFactory.newLatLngZoom(here, 16f))
+
+            // actualizar marcador coche si hay ruta (si no, crear marcador simple)
+            if (carMarker == null) {
+                val bmp = BitmapFactory.decodeResource(resources, R.drawable.ic_car)
+                val small = Bitmap.createScaledBitmap(bmp, 80, 80, false)
+                carMarker = googleMap.addMarker(
+                    MarkerOptions()
+                        .position(here)
+                        .icon(BitmapDescriptorFactory.fromBitmap(small))
+                        .anchor(0.5f, 0.5f)
+                        .title("Tú")
+                )
+            } else {
+                carMarker?.position = here
+            }
+
+            // detectar obstáculo simulado
+            detectObstacleNear(here)
+        }
+    }
+
+    private fun detectObstacleNear(here: LatLng) {
+        // ejemplo simple: obstáculo 20m al norte del usuario
+        val obstacle = LatLng(here.latitude + 0.00018, here.longitude)
+        val d = distanceMeters(here, obstacle)
+        if (d < 20) {
+            speak("Cuidado, obstáculo cercano")
+            vibrateShort()
+        }
+    }
+
+    private fun vibrateShort() {
+        vibrator.vibrate(VibrationEffect.createOneShot(600, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    private fun distanceMeters(a: LatLng, b: LatLng): Double {
+        val R = 6371000.0 // m
+        val lat1 = Math.toRadians(a.latitude)
+        val lat2 = Math.toRadians(b.latitude)
+        val dLat = Math.toRadians(b.latitude - a.latitude)
+        val dLon = Math.toRadians(b.longitude - a.longitude)
+        val aa = sin(dLat / 2) * sin(dLat / 2) + cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
+        val c = 2 * kotlin.math.atan2(sqrt(aa), kotlin.math.sqrt(1 - aa))
+        return R * c
+    }
+
+    private fun speak(text: String) {
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, null)
+    }
+
+    // ---------- REFUGIOS (cargar JSON desde assets) ----------
+    private fun loadRefugios(): List<Refugio> {
+        return try {
+            val stream = assets.open("refugios.json")
+            val reader = InputStreamReader(stream, "UTF-8")
+            val type = object : TypeToken<List<Refugio>>() {}.type
+            Gson().fromJson<List<Refugio>>(reader, type)
+        } catch (e: Exception) {
+            Log.e("WalkSense", "Error cargando refugios: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun addRefugioMarker(r: Refugio) {
+        val bmp = BitmapFactory.decodeResource(resources, R.drawable.ic_refugio)
+        val small = Bitmap.createScaledBitmap(bmp, 100, 100, false)
+        val marker = googleMap.addMarker(
+            MarkerOptions()
+                .position(LatLng(r.lat, r.lon))
+                .title(r.nombre)
+                .icon(BitmapDescriptorFactory.fromBitmap(small))
+        )
+        marker?.tag = r
+    }
+
+    // ---------- REPORTAR ANIMAL (marca huella en tu ubicación actual) ----------
+    private fun reportAnimalAtCurrentLocation() {
+        // usar ubicación actual del mapa (si existe)
+        val loc = googleMap.myLocation
+        if (loc == null) {
+            Toast.makeText(this, "Esperando ubicación...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pos = LatLng(loc.latitude, loc.longitude)
+        val bmp = BitmapFactory.decodeResource(resources, R.drawable.ic_huella)
+        val small = Bitmap.createScaledBitmap(bmp, 80, 80, false)
+        googleMap.addMarker(
+            MarkerOptions()
+                .position(pos)
+                .title("Animal reportado")
+                .icon(BitmapDescriptorFactory.fromBitmap(small))
+        )
+        speak("Animal reportado en tu ubicación")
+    }
+
+    // ---------- RUTA REAL (Directions API) ----------
+    private fun buildRouteTo(destLat: Double, destLon: Double) {
+        val me = googleMap.myLocation
+        if (me == null) {
+            Toast.makeText(this, "Esperando ubicación...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val origin = "${me.latitude},${me.longitude}"
+        val dest = "$destLat,$destLon"
+        val apiKey = "TU_API_KEY_AQUI" // mejor: guardarla en BuildConfig o recursos seguros
+
+        val url = "https://maps.googleapis.com/maps/api/directions/json?origin=$origin&destination=$dest&key=$apiKey&alternatives=false"
+
+        Thread {
+            try {
+                val req = Request.Builder().url(url).build()
+                val resp = client.newCall(req).execute()
+                val body = resp.body?.string() ?: ""
+                val json = JSONObject(body)
+                val routes = json.getJSONArray("routes")
+                if (routes.length() == 0) return@Thread
+                val overview = routes.getJSONObject(0)
+                    .getJSONObject("overview_polyline")
+                    .getString("points")
+
+                val path = decodePoly(overview)
+
+                runOnUiThread {
+                    routePolyline?.remove()
+                    routePolyline = googleMap.addPolyline(PolylineOptions().addAll(path).color(Color.BLUE).width(12f))
+                    decodedRoute = path
+                    // iniciar animación de coche sobre ruta
+                    animateCarAlongPath(decodedRoute)
+                }
+            } catch (e: Exception) {
+                Log.e("WalkSense", "Error Directions: ${e.message}")
+            }
+        }.start()
+    }
+
+    // decode polyline from Google
+    private fun decodePoly(encoded: String): List<LatLng> {
+        val poly = ArrayList<LatLng>()
+        var index = 0
+        val len = encoded.length
+        var lat = 0
+        var lng = 0
+
+        while (index < len) {
+            var b: Int
+            var shift = 0
+            var result = 0
+            do {
+                b = encoded[index++].code - 63
+                result = result or (b and 0x1f shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            val dlat = if (result and 1 != 0) (result shr 1).inv() else result shr 1
+            lat += dlat
+
+            shift = 0
+            result = 0
+            do {
+                b = encoded[index++].code - 63
+                result = result or (b and 0x1f shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            val dlng = if (result and 1 != 0) (result shr 1).inv() else result shr 1
+            lng += dlng
+
+            val p = LatLng((lat / 1E5), (lng / 1E5))
+            poly.add(p)
+        }
+        return poly
+    }
+
+    // ---------- ANIMAR COCHE SOBRE LA RUTA ----------
+    private fun animateCarAlongPath(path: List<LatLng>) {
+        if (path.isEmpty()) return
+
+        // crear marcador coche si no existe
+        if (carMarker == null) {
+            val bmp = BitmapFactory.decodeResource(resources, R.drawable.ic_car)
+            val small = Bitmap.createScaledBitmap(bmp, 100, 100, false)
+            carMarker = googleMap.addMarker(MarkerOptions().position(path[0]).icon(BitmapDescriptorFactory.fromBitmap(small)).anchor(0.5f, 0.5f))
+        }
+
+        // animación — mover por puntos con delay
+        var i = 0
+        handler.removeCallbacksAndMessages(null)
+        val animRunnable = object : Runnable {
+            override fun run() {
+                if (i >= path.size) {
+                    speak("Has llegado al refugio")
+                    vibrateShort()
+                    return
+                }
+                val p = path[i]
+                carMarker?.position = p
+                googleMap.animateCamera(CameraUpdateFactory.newLatLngZoom(p, 17f))
+                // generar indicación de voz simple basada en bearing hacia siguiente punto
+                if (i + 1 < path.size) {
+                    val b = bearingBetween(p, path[i + 1])
+                    val dir = bearingToDirection(b)
+                    speak(dir)
+                }
+                i++
+                handler.postDelayed(this, 1400) // velocidad de movimiento
+            }
+        }
+        handler.post(animRunnable)
+    }
+
+    private fun bearingBetween(a: LatLng, b: LatLng): Float {
+        val lat1 = Math.toRadians(a.latitude)
+        val lon1 = Math.toRadians(a.longitude)
+        val lat2 = Math.toRadians(b.latitude)
+        val lon2 = Math.toRadians(b.longitude)
+        val dLon = lon2 - lon1
+        val y = sin(dLon) * cos(lat2)
+        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        return Math.toDegrees(atan2(y, x)).toFloat()
+    }
+
+    private fun bearingToDirection(bearing: Float): String {
+        val b = (bearing + 360) % 360
+        return when {
+            b in 0f..22.5f || b > 337.5f -> "Vaya derecho"
+            b in 22.5f..67.5f -> "Gire ligera a la derecha"
+            b in 67.5f..112.5f -> "Gire a la derecha"
+            b in 112.5f..157.5f -> "Gire fuerte a la derecha"
+            b in 157.5f..202.5f -> "De vuelta (180°)"
+            b in 202.5f..247.5f -> "Gire fuerte a la izquierda"
+            b in 247.5f..292.5f -> "Gire a la izquierda"
+            b in 292.5f..337.5f -> "Gire ligera a la izquierda"
+            else -> "Continúe"
+        }
+    }
+
+    // ---------- PERMISOS ----------
+    private fun checkPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestPermissions() {
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_REQ)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == LOCATION_REQ) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startLocationUpdates()
+            } else {
+                Toast.makeText(this, "Permisos de ubicación necesarios", Toast.LENGTH_SHORT).show()
+            }
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onDestroy() {
+        tts.shutdown()
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+}
+
+
+xml
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Mapa -->
+    <fragment
+        android:id="@+id/mapView"
+        android:name="com.google.android.gms.maps.SupportMapFragment"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Encabezado -->
+    <LinearLayout
+        android:id="@+id/topPanel"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:background="#FF1A73E8"
+        android:padding="12dp"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/txtTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="WalkSense"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold"/>
+    </LinearLayout>
+
+    <!-- Panel inferior para coords y botones -->
+    <LinearLayout
+        android:id="@+id/bottomPanel"
+        android:layout_alignParentBottom="true"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="8dp"
+        android:gravity="center_vertical"
+        android:background="#CCffffff">
+
+        <TextView
+            android:id="@+id/txtCoordinates"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="Lat: -- , Lon: --"
+            android:textSize="14sp"/>
+
+        <Button
+            android:id="@+id/btnRutaReal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Ruta Real"/>
+
+        <Button
+            android:id="@+id/btnReportar"
+            android:layout_marginStart="8dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Reportar"/>
+    </LinearLayout>
+</RelativeLayout>
+
+
+
+map kt
+
+
+package com.example.gpsemulator
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.Location
+import android.os.Bundle
+import android.widget.Button
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import com.google.android.gms.location.*
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.OnMapReadyCallback
+import com.google.android.gms.maps.SupportMapFragment
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.Polyline
+import com.google.android.gms.maps.model.PolylineOptions
+
+class MapsActivity : AppCompatActivity(), OnMapReadyCallback {
+
+    private lateinit var mMap: GoogleMap
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private lateinit var locationRequest: LocationRequest
+    private lateinit var locationCallback: LocationCallback
+
+    private lateinit var txtCoordinates: TextView
+    private lateinit var btnRutaReal: Button
+
+    private val LOCATION_REQUEST_CODE = 1001
+
+    // Para dibujar ruta
+    private lateinit var rutaPolyline: Polyline
+    private val listaPuntosRuta = mutableListOf<LatLng>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_maps)
+
+        txtCoordinates = findViewById(R.id.txtCoordinates)
+        btnRutaReal = findViewById(R.id.btnRutaReal)
+
+        // Inicializar GPS
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+
+        // Cargar mapa
+        val mapFragment = supportFragmentManager
+            .findFragmentById(R.id.mapView) as SupportMapFragment
+        mapFragment.getMapAsync(this)
+
+        // Configurar botón de ruta real
+        btnRutaReal.setOnClickListener {
+            iniciarRutaReal()
+        }
+    }
+
+    override fun onMapReady(googleMap: GoogleMap) {
+        mMap = googleMap
+
+        mMap.uiSettings.isZoomControlsEnabled = true
+        mMap.uiSettings.isCompassEnabled = true
+
+        // Inicializar polyline
+        rutaPolyline = mMap.addPolyline(
+            PolylineOptions()
+                .width(10f)
+                .color(0xFF1A73E8.toInt())  // Azul Google Maps
+        )
+
+        enableMyLocation()
+    }
+
+    private fun enableMyLocation() {
+
+        if (ActivityCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_FINE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
+                LOCATION_REQUEST_CODE
+            )
+            return
+        }
+
+        mMap.isMyLocationEnabled = true
+
+        fusedLocationClient.lastLocation.addOnSuccessListener { location: Location? ->
+            location?.let {
+                val pos = LatLng(it.latitude, it.longitude)
+                txtCoordinates.text = "Lat: ${it.latitude}, Lon: ${it.longitude}"
+
+                mMap.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(pos, 18f)
+                )
+            }
+        }
+    }
+
+    // ============================
+    //     FUNCIÓN RUTA REAL
+    // ============================
+    private fun iniciarRutaReal() {
+
+        locationRequest = LocationRequest.Builder(
+            Priority.PRIORITY_HIGH_ACCURACY, 2000
+        ).build()
+
+        locationCallback = object : LocationCallback() {
+
+            override fun onLocationResult(result: LocationResult) {
+                super.onLocationResult(result)
+
+                for (location in result.locations) {
+                    val punto = LatLng(location.latitude, location.longitude)
+
+                    // Agrega posición a la lista
+                    listaPuntosRuta.add(punto)
+
+                    // Redibuja la polyline
+                    rutaPolyline.points = listaPuntosRuta
+
+                    txtCoordinates.text =
+                        "Lat: ${location.latitude}, Lon: ${location.longitude}"
+
+                    mMap.animateCamera(
+                        CameraUpdateFactory.newLatLngZoom(punto, 18f)
+                    )
+                }
+            }
+        }
+
+        // Comenzar actualizaciones de GPS
+        if (ActivityCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            fusedLocationClient.requestLocationUpdates(
+                locationRequest,
+                locationCallback,
+                mainLooper
+            )
+        }
+    }
+
+    // Permisos
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+
+        if (requestCode == LOCATION_REQUEST_CODE &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            enableMyLocation()
+        }
+    }
+}
+
+
+
+xml map
+
+
+
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <fragment
+        android:id="@+id/mapView"
+        android:name="com.google.android.gms.maps.SupportMapFragment"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:id="@+id/topPanel"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:padding="12dp"
+        android:background="#1A73E8"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/txtTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="WalkSense"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/bottomPanel"
+        android:layout_alignParentBottom="true"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="12dp"
+        android:background="#CCFFFFFF"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/txtCoordinates"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Lat: -- , Lon: --"
+            android:textColor="#000000"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnRutaReal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Ruta Real" />
+
+        <Button
+            android:id="@+id/btnReportar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="Reportar" />
+    </LinearLayout>
+
+</RelativeLayout>
+
